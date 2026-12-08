@@ -1,11 +1,14 @@
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { LockIcon, LockOpenIcon, PencilIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { LockIcon, LockOpenIcon } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { randomUUID } from "~/lib/utils";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { readLocalStorageValue, setLocalStorageItem } from "../../hooks/useLocalStorage";
+import { readLocalApi } from "../../localApi";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -212,10 +215,12 @@ export function useSidebarCustomProjectGroups(
         if (authenticate) {
           if (!(await authenticate(gt`Unlock this project group in T3 Code`))) {
             setError(gt`Device verification was canceled or unavailable.`);
+            setBusy(false);
             return;
           }
         } else if (group.credential === "system") {
           setError(gt`Device verification was canceled or unavailable.`);
+          setBusy(false);
           return;
         } else {
           await verifyDevice(group.credential);
@@ -225,9 +230,8 @@ export function useSidebarCustomProjectGroups(
       setExpanded((current) => new Map(current).set(group.id, now));
     } catch {
       setError(gt`Device verification was canceled or unavailable.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   async function saveEditor() {
@@ -260,9 +264,8 @@ export function useSidebarCustomProjectGroups(
       setError(
         gt`Could not save the group. Check that device verification is available if you enabled locking.`,
       );
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   function createGroup() {
@@ -437,6 +440,24 @@ export function SidebarCustomProjectGroupDivider({
   section: ReturnType<typeof useSidebarCustomProjectGroups>["sections"][number];
 }) {
   const gt = useGT();
+  const handleContextMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (!section.edit) return;
+    const api = readLocalApi();
+    if (!api) return;
+    void (async () => {
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show(
+          [{ id: "edit", label: gt`Edit project group` }],
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        ),
+      );
+      if (clicked._tag === "Failure" || clicked.value !== "edit") return;
+      section.edit?.();
+    })();
+  };
+
   return (
     <li className="group/project-divider flex list-none items-center px-(--sidebar-row-content-inset)">
       <button
@@ -445,22 +466,11 @@ export function SidebarCustomProjectGroupDivider({
         aria-expanded={section.open}
         data-sidebar-row={section.value}
         onClick={section.toggle}
+        onContextMenu={handleContextMenu}
         className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-(--control-radius) outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {section.content}
       </button>
-      {section.edit && (
-        <div className="ml-1 opacity-0 group-focus-within/project-divider:opacity-100 group-hover/project-divider:opacity-100 pointer-coarse:opacity-100">
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Edit project group`}
-            onClick={section.edit}
-          >
-            <PencilIcon />
-          </Button>
-        </div>
-      )}
     </li>
   );
 }

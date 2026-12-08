@@ -45,6 +45,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -165,6 +166,58 @@ it("groups existing project rows in the sidebar and unlocks with the desktop", a
   await userEvent.click(picker);
   await expect.element(page.getByRole("option", { name: /^alpha/ })).toBeVisible();
   await expect.element(page.getByRole("option", { name: "Team projects" })).not.toBeInTheDocument();
+});
+
+it("edits a custom project group from its divider context menu", async () => {
+  using cleanup = new DisposableStack();
+  const storageKey = "t3code:sidebar-custom-project-groups:v1";
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify([{ id: "menu", name: "Menu group", projects: [], credential: null }]),
+  );
+  cleanup.defer(() => localStorage.removeItem(storageKey));
+  const show = vi.fn().mockResolvedValue("edit");
+  const readLocalApiMock = vi.mocked(readLocalApi);
+  const previousImplementation = readLocalApiMock.getMockImplementation();
+  readLocalApiMock.mockImplementation(() => ({ contextMenu: { show } }) as never);
+  cleanup.defer(() => {
+    readLocalApiMock.mockReset();
+    if (previousImplementation) readLocalApiMock.mockImplementation(previousImplementation);
+  });
+
+  function Groups() {
+    const groups = useSidebarCustomProjectGroups([], {
+      idleMinutes: 30,
+      busyProjectKeys: new Set(),
+      activeProjectKey: undefined,
+      activeThreadKey: null,
+      lastUsedByProject: new Map(),
+    });
+    return (
+      <ul>
+        {groups.sections.map((section) => (
+          <SidebarCustomProjectGroupDivider key={section.value} section={section} />
+        ))}
+        {groups.dialog}
+      </ul>
+    );
+  }
+
+  await using screen = await render(<Groups />);
+  const divider = screen.getByRole("button", { name: "Menu group" });
+  expect(
+    divider.element().parentElement?.querySelector('[aria-label="Edit project group"]'),
+  ).toBeNull();
+  await act(async () => {
+    divider
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  await vi.waitFor(() => {
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+  expect(show.mock.calls[0]?.[0]).toContainEqual({ id: "edit", label: "Edit project group" });
+  await expect.element(screen.getByRole("dialog")).toBeVisible();
 });
 
 it("collapses idle groups independently and gives a running group a full timeout after work ends", async () => {
