@@ -785,6 +785,11 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("test voice speech model transcription recognition")],
   },
   {
+    id: "auto-collapse-project-groups",
+    title: msg("Auto-collapse idle project groups"),
+    to: "/settings/threads",
+  },
+  {
     id: "auto-settle-inactive-threads",
     title: msg("Auto-settle inactive threads"),
     to: "/settings/threads",

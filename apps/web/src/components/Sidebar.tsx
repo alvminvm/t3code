@@ -61,6 +61,7 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
+  threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -319,6 +320,11 @@ import {
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
+  ADD_PROJECT_GROUP_VALUE,
+  SidebarCustomProjectGroupDivider,
+  useSidebarCustomProjectGroups,
+} from "./sidebar/SidebarCustomProjectGroups";
+import {
   SidebarDragBoundary,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
@@ -467,6 +473,7 @@ function useSidebarThreads(input: {
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
+  readonly hiddenProjectKeys: ReadonlySet<string>;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
 }) {
@@ -600,7 +607,9 @@ function useSidebarThreads(input: {
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : projectFolders.flatMap((folder) =>
+          input.hiddenProjectKeys.has(folder.group.projectKey) ? [] : folder.threads,
+        )),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -867,6 +876,13 @@ function useSidebarLookups() {
       ),
     ),
   );
+  const projectScopeKeyByRef = new Map(
+    projectGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        (ref) => [`${ref.environmentId}:${ref.projectId}`, group.projectKey] as const,
+      ),
+    ),
+  );
   const projectGroupByScopeKey = new Map(
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
@@ -905,6 +921,7 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
+    projectScopeKeyByRef,
     projectIconFallbacksByKey,
     projectScopeItems,
   };
@@ -979,6 +996,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
+    projectScopeKeyByRef,
     projectIconFallbacksByKey,
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
@@ -1264,6 +1282,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   // Pinning from a row keeps rows in place while the menu is open.
+  const projectGroupIdleMinutes = useClientSettings(
+    (settings) => settings.sidebarProjectGroupIdleMinutes,
+  );
+  const busyGroupProjects = new Set<string>();
+  const lastUsedByGroupProject = new Map<string, number>();
+  for (const thread of listedThreads) {
+    const key = projectScopeKeyByRef.get(`${thread.environmentId}:${thread.projectId}`);
+    if (!key) continue;
+    if (
+      threadRuntimeIsActive(thread.runtime) ||
+      thread.remoteWorking ||
+      (thread.runningSubagentCount ?? 0) > 0 ||
+      thread.pendingBackgroundTasks.length > 0
+    ) {
+      busyGroupProjects.add(key);
+    }
+    const lastUsedAt = Date.parse(
+      thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt ?? "",
+    );
+    if (lastUsedAt > (lastUsedByGroupProject.get(key) ?? 0))
+      lastUsedByGroupProject.set(key, lastUsedAt);
+  }
+  const activeGroupThread = listedThreads.find(
+    (thread) => threadShellKey(thread) === routeThreadKey,
+  );
+  const customProjectGroups = useSidebarCustomProjectGroups(scopeGroups, {
+    idleMinutes: projectGroupIdleMinutes,
+    busyProjectKeys: busyGroupProjects,
+    activeProjectKey: activeGroupThread
+      ? projectScopeKeyByRef.get(
+          `${activeGroupThread.environmentId}:${activeGroupThread.projectId}`,
+        )
+      : undefined,
+    activeThreadKey: routeThreadKey,
+    lastUsedByProject: lastUsedByGroupProject,
+  });
+  const pendingGroupEditor = useRef<(() => void) | null>(null);
   const projectScopeItems = useOrderWhileOpen(
     lookupProjectScopeItems,
     (item) => item.value,
@@ -1280,6 +1335,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     matches: (item, query) =>
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
+  const projectScopeList = projectScopeMenuState.query.trim()
+    ? filteredProjectScopeItems
+    : [
+        filteredProjectScopeItems[0]!,
+        { value: ADD_PROJECT_GROUP_VALUE, label: gt`Add group` },
+        ...filteredProjectScopeItems.slice(1),
+      ];
+  const useProjectFolders = boringSidebarEnabled || customProjectGroups.sections.length > 0;
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1442,14 +1505,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: boringSidebarEnabled
+    folderGroups: useProjectFolders
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
+    hiddenProjectKeys: new Set(
+      customProjectGroups.sections.flatMap((section) => (section.open ? [] : section.projects)),
+    ),
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      scopedProjectGroups.length > 0 ||
+      (group.pinned && !group.archived) ||
+      customProjectGroups.sections.some((section) => section.projects.includes(group.projectKey)),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -2206,7 +2274,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const hasProjectFolders =
+    (projectFolders?.length ?? 0) > 0 || customProjectGroups.sections.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
     !isSearchingThreads &&
@@ -3458,7 +3527,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups: useProjectFolders ? [] : scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
@@ -3498,6 +3567,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      {customProjectGroups.dialog}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -3507,8 +3577,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <Combobox
-                  items={projectScopeItems}
-                  filteredItems={filteredProjectScopeItems}
+                  items={projectScopeList}
+                  filteredItems={projectScopeList}
                   autoHighlight
                   itemToStringLabel={(item) => item.label}
                   isItemEqualToValue={(a, b) => a.value === b.value}
@@ -3517,6 +3587,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     if (eventDetails.isCanceled) return;
                     if (open) suppressNextScopeChangeRef.current = false;
                     dispatchProjectScopeMenu({ type: "open-changed", open });
+                  }}
+                  onOpenChangeComplete={(open) => {
+                    if (open) return;
+                    const edit = pendingGroupEditor.current;
+                    pendingGroupEditor.current = null;
+                    edit?.();
                   }}
                   onItemHighlighted={(item) => {
                     highlightedProjectScopeKeyRef.current = item?.value ?? null;
@@ -3528,7 +3604,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return;
                     }
                     if (!item) return;
-                    if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                    if (item.value === ADD_PROJECT_GROUP_VALUE) {
+                      pendingGroupEditor.current = customProjectGroups.createGroup;
+                      dispatchProjectScopeMenu({ type: "open-changed", open: false });
+                    } else if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
                       dispatchProjectScopeMenu({ type: "open-changed", open: false });
                       openAddProjectCommandPalette();
                     } else if (item.value === "all") {
@@ -3654,7 +3733,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     </ComboboxEmpty>
                     <ComboboxList aria-multiselectable>
                       {(item: (typeof projectScopeItems)[number]) => {
-                        if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                        if (
+                          item.value === ADD_PROJECT_SCOPE_ITEM_VALUE ||
+                          item.value === ADD_PROJECT_GROUP_VALUE
+                        ) {
                           return (
                             <ComboboxItem key={item.value} hideIndicator value={item}>
                               <FolderPlusIcon className="size-4 shrink-0" />
@@ -3772,6 +3854,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {!isSearchingThreads && customProjectGroups.error && (
+            <p role="alert" className="px-2 text-xs text-muted-foreground">
+              {customProjectGroups.error}
+            </p>
+          )}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
@@ -4159,7 +4246,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        for (const folder of projectFolders) {
+                        const foldersByKey = new Map(
+                          projectFolders.map((folder) => [folder.group.projectKey, folder]),
+                        );
+                        const sectionByProject = new Map<
+                          string,
+                          (typeof customProjectGroups.sections)[number]
+                        >();
+                        for (const section of customProjectGroups.sections) {
+                          for (const key of section.projects) {
+                            if (!sectionByProject.has(key)) sectionByProject.set(key, section);
+                          }
+                        }
+                        const renderedSections = new Set<string>();
+                        const visibleFolders = projectFolders.flatMap<
+                          | { folder: (typeof projectFolders)[number] }
+                          | { section: (typeof customProjectGroups.sections)[number] }
+                        >((folder) => {
+                          const section = sectionByProject.get(folder.group.projectKey);
+                          if (!section) return [{ folder }];
+                          if (renderedSections.has(section.value)) return [];
+                          renderedSections.add(section.value);
+                          return [
+                            { section },
+                            ...(section.open
+                              ? section.projects.flatMap((key) => {
+                                  const member = foldersByKey.get(key);
+                                  return member && sectionByProject.get(key) === section
+                                    ? [{ folder: member }]
+                                    : [];
+                                })
+                              : []),
+                          ];
+                        });
+                        for (const section of customProjectGroups.sections) {
+                          if (
+                            !renderedSections.has(section.value) &&
+                            scopedProjectGroups.length === 0
+                          ) {
+                            visibleFolders.push({ section });
+                          }
+                        }
+                        for (const row of visibleFolders) {
+                          if ("section" in row) {
+                            items.push(
+                              <SidebarCustomProjectGroupDivider
+                                key={row.section.value}
+                                section={row.section}
+                              />,
+                            );
+                            continue;
+                          }
+                          const { folder } = row;
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
@@ -4168,8 +4306,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
-                              onToggle={toggleProjectFolder}
-                              onNewThread={startThreadInProjectFolder}
+                              onToggle={(group) => {
+                                sectionByProject.get(group.projectKey)?.touch();
+                                toggleProjectFolder(group);
+                              }}
+                              onNewThread={(group) => {
+                                sectionByProject.get(group.projectKey)?.touch();
+                                startThreadInProjectFolder(group);
+                              }}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
@@ -4186,9 +4330,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   type="button"
                                   data-sidebar-row={`${folderRow}:more`}
                                   data-sidebar-parent={folderRow}
-                                  onClick={() =>
-                                    toggleProjectFolderShowAll(folder.group.projectKey)
-                                  }
+                                  onClick={() => {
+                                    sectionByProject.get(folder.group.projectKey)?.touch();
+                                    toggleProjectFolderShowAll(folder.group.projectKey);
+                                  }}
                                   className={REVEAL_ROW_CLASS_NAME}
                                 >
                                   <ChevronDownIcon

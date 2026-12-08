@@ -1,3 +1,7 @@
+import {
+  SidebarCustomProjectGroupDivider,
+  useSidebarCustomProjectGroups,
+} from "./sidebar/SidebarCustomProjectGroups";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -106,6 +110,115 @@ function project(id: string): Project {
     scripts: [],
   };
 }
+
+it("groups existing project rows in the sidebar and unlocks with the desktop", async () => {
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => localStorage.removeItem("t3code:sidebar-custom-project-groups:v1"));
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  cleanup.defer(() => style.remove());
+  const authenticateDevice = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  using _bridge = stubGlobal("desktopBridge", { authenticateDevice });
+  const projects = [project("alpha"), project("beta"), project("gamma")];
+  vi.mocked(useProjects).mockReturnValue(projects);
+  await using _screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  const picker = page.getByRole("combobox", { name: "Projects", exact: true });
+  await userEvent.click(picker);
+  const addProject = page.getByRole("option", { name: "Add project", exact: true });
+  const addGroup = page.getByRole("option", { name: "Add group", exact: true });
+  await expect.element(addProject).toBeVisible();
+  expect(addProject.element().nextElementSibling).toBe(addGroup.element());
+  await userEvent.click(addGroup);
+  await userEvent.fill(page.getByRole("textbox", { name: "Group name" }), "Team projects");
+  await userEvent.click(
+    page.getByRole("button", { name: "Require device verification to expand" }),
+  );
+  await userEvent.click(page.getByText("alpha", { exact: true }));
+  await userEvent.click(page.getByText("beta", { exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+
+  const divider = page.getByRole("button", { name: "Team projects", exact: true });
+  const alpha = page.getByTestId("sidebar-project-folder").filter({ hasText: "alpha" });
+  const beta = page.getByTestId("sidebar-project-folder").filter({ hasText: "beta" });
+  await expect.element(divider).toHaveAttribute("aria-expanded", "false");
+  expect(authenticateDevice).not.toHaveBeenCalled();
+  expect(divider.element().querySelectorAll('[data-slot="project-group-icon"]')).toHaveLength(2);
+  await expect.element(alpha).not.toBeInTheDocument();
+  await userEvent.click(divider);
+  await expect
+    .element(page.getByText("Device verification was canceled or unavailable."))
+    .toBeVisible();
+  await expect.element(alpha).not.toBeInTheDocument();
+  await userEvent.click(divider);
+  await expect.element(divider).toHaveAttribute("aria-expanded", "true");
+  expect(divider.element().querySelector('[data-slot="project-group-icon"]')).toBeNull();
+  await expect.element(alpha).toBeVisible();
+  await expect.element(beta).toBeVisible();
+  await userEvent.click(divider);
+  await expect.element(beta).not.toBeInTheDocument();
+  await userEvent.click(picker);
+  await expect.element(page.getByRole("option", { name: /^alpha/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Team projects" })).not.toBeInTheDocument();
+});
+
+it("collapses idle groups independently and gives a running group a full timeout after work ends", async () => {
+  using cleanup = new DisposableStack();
+  const storageKey = "t3code:sidebar-custom-project-groups:v1";
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify([
+      { id: "idle", name: "Idle projects", projects: ["idle-project"], credential: null },
+      { id: "busy", name: "Busy projects", projects: ["busy-project"], credential: null },
+    ]),
+  );
+  cleanup.defer(() => localStorage.removeItem(storageKey));
+
+  function Groups() {
+    const [busy, setBusy] = useState(true);
+    const groups = useSidebarCustomProjectGroups([], {
+      idleMinutes: 2,
+      busyProjectKeys: new Set(busy ? ["busy-project"] : []),
+      activeProjectKey: undefined,
+      activeThreadKey: null,
+      lastUsedByProject: new Map(),
+    });
+    return (
+      <>
+        <button type="button" onClick={() => setBusy(false)}>
+          Finish task
+        </button>
+        <ul>
+          {groups.sections.map((section) => (
+            <SidebarCustomProjectGroupDivider key={section.value} section={section} />
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  await using screen = await render(<Groups />);
+  using _timers = fakeTimers();
+  const idle = screen.getByRole("button", { name: "Idle projects" });
+  const busy = screen.getByRole("button", { name: "Busy projects" });
+  await userEvent.click(idle);
+  await userEvent.click(busy);
+  await expect.element(idle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(busy).toHaveAttribute("aria-expanded", "true");
+  await act(() => vi.advanceTimersByTime(120_000));
+  await expect.element(idle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(busy).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Finish task" }));
+  await act(() => vi.advanceTimersByTime(119_999));
+  await expect.element(busy).toHaveAttribute("aria-expanded", "true");
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(busy).toHaveAttribute("aria-expanded", "false");
+});
 
 describe("sidebar header new thread", () => {
   it.each([

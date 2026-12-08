@@ -163,7 +163,14 @@ describe("withVendorCliInstallPath", () => {
       home: "/srv/work",
       expected: "/usr/bin:/srv/work/.local/bin",
     },
-  ])("puts vendor CLI install folders on PATH: $label", ({ path, home, expected }) =>
+    {
+      label: "finds bundled Codex after the user's CLI on macOS",
+      platform: "darwin" as const,
+      path: "/custom/bin:/usr/bin",
+      expected:
+        "/custom/bin:/usr/bin:/home/ada/.local/bin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS:/home/ada/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    },
+  ])("puts vendor CLI install folders on PATH: $label", ({ path, home, platform, expected }) =>
     Effect.gen(function* () {
       const env = home === undefined ? { PATH: path } : { PATH: path, HOME: home };
       expect((yield* withVendorCliInstallPath(env)).PATH).toBe(expected);
@@ -171,7 +178,7 @@ describe("withVendorCliInstallPath", () => {
       expect(yield* withVendorCliInstallPath({})).toEqual({});
     }).pipe(
       Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
-      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Platform, platform ?? "linux"),
     ),
   );
 

@@ -35,3 +35,12 @@ export const appleSpeechTranscribe = DesktopIpc.makeIpcMethod({
     return yield* (yield* AppleSpeech.AppleSpeech).transcribe(locale, pcm);
   }),
 });
+
+export const authenticateDevice = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.AUTHENTICATE_DEVICE_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(256)),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.authenticateDevice")(function* (reason) {
+    return yield* (yield* AppleSpeech.AppleSpeech).authenticateDevice(reason);
+  }),
+});

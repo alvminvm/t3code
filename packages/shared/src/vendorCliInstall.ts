@@ -77,5 +77,13 @@ export function vendorCliInstallDirectories(input: {
   readonly env: NodeJS.ProcessEnv;
 }): ReadonlyArray<string> {
   const drivers = Object.keys(VENDOR_CLI_INSTALL_COMMANDS).filter(isVendorCliInstallDriver);
-  return [...new Set(drivers.map((driver) => vendorCliInstallDirectory(driver, input)))];
+  const directories = drivers.map((driver) => vendorCliInstallDirectory(driver, input));
+  if (input.platform === "darwin") {
+    // macOS app launchers do not inherit the ChatGPT app's bundled Codex PATH entry.
+    directories.push(
+      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+      `${input.home}/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS`,
+    );
+  }
+  return [...new Set(directories)];
 }

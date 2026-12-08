@@ -22,6 +22,8 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  DEFAULT_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES,
+  MAX_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
@@ -2038,6 +2040,55 @@ export function ThreadsSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {!isProjectScope && (
+        <SettingsSection id="project-groups" title={gt`Project groups`}>
+          <SettingsRow
+            {...setting("auto-collapse-project-groups")}
+            description={gt`Minutes of inactivity before the sidebar collapses a group with no running tasks.`}
+            resetAction={
+              settings.sidebarProjectGroupIdleMinutes !==
+              DEFAULT_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset project group timeout to default`}
+                  onClick={() =>
+                    updateSettings({
+                      sidebarProjectGroupIdleMinutes: DEFAULT_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="flex items-center gap-2">
+                <DraftInput
+                  size="sm"
+                  type="number"
+                  min={1}
+                  max={MAX_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES}
+                  className="w-full sm:w-24"
+                  value={String(settings.sidebarProjectGroupIdleMinutes)}
+                  aria-label={gt`Project group inactivity timeout in minutes`}
+                  normalizeDraft={(previous, next) => {
+                    const minutes = Number(next);
+                    return Number.isInteger(minutes) &&
+                      minutes >= 1 &&
+                      minutes <= MAX_SIDEBAR_PROJECT_GROUP_IDLE_MINUTES
+                      ? String(minutes)
+                      : previous;
+                  }}
+                  onCommit={(next) =>
+                    updateSettings({ sidebarProjectGroupIdleMinutes: Number(next) })
+                  }
+                />
+                <span aria-hidden className="shrink-0 text-sm text-muted-foreground">
+                  <T>Minutes</T>
+                </span>
+              </div>
+            }
+          />
+        </SettingsSection>
+      )}
 
       <ProjectDefaultsSettings category="general" />
 

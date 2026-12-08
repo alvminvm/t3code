@@ -23131,5 +23131,18 @@
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "a8ac4afe582dc5ee": "Device verification was canceled or unavailable.",
+  "4ce99a6bced3bc60": "Could not save the group. Check that device verification is available if you enabled locking.",
+  "09e543130bcce770": "Edit project group",
+  "2bb361714bbc0085": "Require device verification to expand",
+  "599e2f071cf9371b": "Could not delete the project group.",
+  "271a68d16e86b149": "Delete group",
+  "c266dc0057320c24": "Gruppe hinzufügen",
+  "e439ff3517bec63e": "Diese Projektgruppe in T3 Code entsperren",
+  "2269865a85aca762": "Project groups",
+  "a297d617ef707127": "Minutes of inactivity before the sidebar collapses a group with no running tasks.",
+  "c0f95d8fa6c79f75": "Reset project group timeout to default",
+  "71d16cc5db4cfbdc": "Project group inactivity timeout in minutes",
+  "31c0ef963d5289f7": "Auto-collapse idle project groups"
 }

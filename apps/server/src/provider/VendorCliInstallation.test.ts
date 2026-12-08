@@ -43,6 +43,7 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   }
   const env = yield* withVendorCliInstallPath({ HOME: home, PATH: tools }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, home),
+    Effect.provideService(HostProcess.Platform, "linux"),
   );
   const finished = (driver: VendorCliInstallDriver, operationId: string | null) =>
     service.changes(driver).pipe(

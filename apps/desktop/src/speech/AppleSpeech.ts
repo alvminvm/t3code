@@ -64,6 +64,7 @@ export class AppleSpeech extends Context.Service<
   AppleSpeech,
   {
     readonly supportedLocales: Effect.Effect<readonly string[]>;
+    readonly authenticateDevice: (reason: string) => Effect.Effect<boolean>;
     readonly prepare: (locale: string) => Effect.Effect<DesktopAppleSpeechResult>;
     readonly transcribe: (
       locale: string,
@@ -168,6 +169,10 @@ export const layer = Layer.effect(
 
     return AppleSpeech.of({
       supportedLocales,
+      authenticateDevice: Effect.fn("AppleSpeech.authenticateDevice")(function* (reason) {
+        const result = yield* run(["authenticate-device", reason], Duration.minutes(2));
+        return result.ok && result.value === "verified";
+      }),
       prepare: Effect.fn("AppleSpeech.prepare")(function* (locale) {
         return yield* yield* getPendingPrepare(locale);
       }),

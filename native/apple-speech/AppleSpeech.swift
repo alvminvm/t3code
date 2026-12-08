@@ -4,6 +4,7 @@
 // Exit codes are consumed by AppleSpeech.ts; failures print one message line to stderr.
 
 import Foundation
+import LocalAuthentication
 
 private enum ExitCode: Int32 {
   case failure = 1
@@ -18,6 +19,10 @@ struct AppleSpeech {
     let arguments = Array(CommandLine.arguments.dropFirst())
     do {
       switch (arguments.first, arguments.count) {
+      case ("authenticate-device", 2):
+        let context = LAContext()
+        let verified = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[1])
+        try write(verified ? "verified" : "denied")
       case ("available", 1):
         try write(try await AppleSpeechEngine.supportedLocales().joined(separator: ","))
       case ("prepare", 2):
@@ -27,6 +32,8 @@ struct AppleSpeech {
       default:
         fail(.usage, "Unknown command.")
       }
+    } catch is LAError {
+      try? write("denied")
     } catch let failure as AppleSpeechEngine.Failure {
       switch failure {
       case .unsupportedLocale: fail(.unsupportedLocale, failure.localizedDescription)
